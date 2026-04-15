@@ -1,0 +1,33 @@
+[Sick Leave Application]
+
+[Date]
+[Your Name]
+[Your Address]
+[City, State, ZIP]
+[Employee ID]
+
+[Supervisor's Name]
+[Supervisor's Title]
+[Company Name]
+[Company Address]
+[City, State, ZIP]
+
+Dear [Supervisor's Name],
+
+I am writing to inform you that, due to health reasons, I will be unable to attend work from [start date] to [end date]. I am currently under medical care and need to take some time off to recover.
+
+I apologize for any inconvenience this may cause and will make sure to catch up on any missed work as soon as I am able to return. I have attached a doctor's note to this application for your reference.
+
+I would like to request [number] days of sick leave, as per our company's sick leave policy. If there is any additional information or documentation required, please let me know.
+
+Thank you for your understanding and support during this time. If you have any questions or concerns, please do not hesitate to contact me.
+
+Sincerely,
+
+[Your Signature]
+[Your Name]
+[Employee ID]
+
+[Attach Doctor's Note]
+
+Note: Please modify the application according to your company's policies and requirements.
