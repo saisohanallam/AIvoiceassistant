@@ -1205,9 +1205,9 @@ class CustomTopBar(QWidget):
         layout.addWidget(title_label)
         layout.addStretch()
 
-        home_button     = GlassIconButton("🏠", "HOME",     (0,   200, 255))
-        message_button  = GlassIconButton("💬", "CHAT",     (0,   230, 180))
-        settings_button = GlassIconButton("⚙",  "SETTINGS", (160, 100, 255))
+        home_button     = GlassIconButton("🏠", "HOME",     (0, 200, 255))
+        message_button  = GlassIconButton("💬", "CHAT",     (0, 200, 255))
+        settings_button = GlassIconButton("⚙",  "SETTINGS", (0, 200, 255))
 
         home_button.clicked.connect(self.showInitialScreen)
         message_button.clicked.connect(self.showMessageScreen)

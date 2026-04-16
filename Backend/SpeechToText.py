@@ -59,26 +59,34 @@ InputLanguage  = _env.get("InputLanguage", "en")
 AssistantName  = _env.get("Assistantname", "Assistant").lower().strip()
 GroqAPIKey     = _env.get("GroqAPIKey", "")
 
-GROQ_WHISPER   = "whisper-large-v3-turbo"   # 216x faster than v3, same accuracy
-VAD_MODE       = int(_env.get("VAD_MODE", "3"))   # 3 = most aggressive, cuts noise faster
+GROQ_WHISPER   = "whisper-large-v3-turbo"   # fastest Whisper model, same accuracy as v3
+VAD_MODE       = int(_env.get("VAD_MODE", "3"))   # 3 = most aggressive — filters background noise best
 
 SAMPLE_RATE    = 16_000
 CHANNELS       = 1
-CHUNK_MS       = 20                                # was 30ms — tighter VAD resolution
+CHUNK_MS       = 20                                # 20ms chunks = tightest VAD resolution
 CHUNK_SAMPLES  = int(SAMPLE_RATE * CHUNK_MS / 1000)
 CHUNK_BYTES    = CHUNK_SAMPLES * 2
 
-# Configurable via .env — tighter values = faster response
-SILENCE_SEC    = float(_env.get("SILENCE_TIMEOUT",   "0.6"))  # end recording sooner after silence
-NO_SPEECH_SEC  = float(_env.get("NO_SPEECH_TIMEOUT", "4.0"))  # give up sooner if no speech detected
-MIN_SPEECH_SEC = float(_env.get("MIN_SPEECH_SEC",    "0.12")) # catch very short words like "hey"
+# ── Timing constants (all configurable via .env) ─────────────────────────────
+# Wake-word scan uses tighter timeouts to snap back fast when background voice
+# is heard but is NOT the wake word.  SpeechRecognition uses looser timeouts
+# so the user has time to formulate their command after the ack.
+SILENCE_SEC    = float(_env.get("SILENCE_TIMEOUT",   "0.55")) # stop recording 0.55s after silence
+NO_SPEECH_SEC  = float(_env.get("NO_SPEECH_TIMEOUT", "3.5"))  # give up after 3.5s of no speech
+MIN_SPEECH_SEC = float(_env.get("MIN_SPEECH_SEC",    "0.10")) # min speech to count as valid (100ms)
 
 _MAX_SILENCE   = int(SILENCE_SEC    * 1000 / CHUNK_MS)
 _MAX_NOSPEECH  = int(NO_SPEECH_SEC  * 1000 / CHUNK_MS)
 _MIN_FRAMES    = int(MIN_SPEECH_SEC * 1000 / CHUNK_MS)
 
-# Drain chunks after TTS — 0.15s is enough to clear echo without adding noticeable lag
-_DRAIN_CHUNKS  = int(0.15 * 1000 / CHUNK_MS)
+# Drain chunks after TTS — flush mic echo so it's not transcribed as user input
+_DRAIN_CHUNKS  = int(0.20 * 1000 / CHUNK_MS)   # 200ms drain = safer echo clearance
+
+# ── Confidence filter ─────────────────────────────────────────────────────────
+# Wake-word scan utterances shorter than this are discarded without transcription
+# (saves an API call for ambient noise that briefly passes VAD).
+_MIN_WAKEWORD_FRAMES = int(0.35 * 1000 / CHUNK_MS)  # at least 350ms of actual speech
 
 # ─────────────────────────────────────────────────────────────────────────────
 # WAKE WORD PATTERNS
@@ -240,7 +248,9 @@ def _record(stop_evt: threading.Event | None = None,
 def _drain_mic(n_chunks: int = _DRAIN_CHUNKS):
     """
     Read and discard n_chunks from the mic to flush TTS echo / hardware tail.
+    A brief sleep before opening the stream lets the OS audio buffer settle.
     """
+    time.sleep(0.05)   # let hardware buffer settle after TTS stops
     with _mic_lock:
         pa  = pyaudio.PyAudio()
         stm = pa.open(format=pyaudio.paInt16, channels=CHANNELS,
@@ -345,7 +355,9 @@ class _WakeWordListener:
         SetAssistantStatus(f"Say '{AssistantName}'...")
 
     def _run(self):
-        ww_nsp = int(1.2 * 1000 / CHUNK_MS)   # 1.2s no-speech timeout for wake scanning — fast response
+        # Wake scan has a short no-speech timeout (1.0s) so it snaps back quickly
+        # when background noise briefly passes VAD but contains no real speech.
+        ww_nsp = int(1.0 * 1000 / CHUNK_MS)
 
         while not self._stop.is_set():
 
@@ -359,11 +371,28 @@ class _WakeWordListener:
             if self._stop.is_set() or self._paused.is_set():
                 continue
 
-            if not pcm or len(pcm) // CHUNK_BYTES < _MIN_FRAMES:
+            # ── Strict pre-filter: discard very short fragments ───────────────
+            # Background sounds (door slam, TV, fan) can pass VAD for a single
+            # chunk.  Real speech of the form "Hey <name>" needs at least 350ms.
+            if not pcm or len(pcm) // CHUNK_BYTES < _MIN_WAKEWORD_FRAMES:
                 continue
 
             raw = _transcribe(pcm)
             if not raw:
+                continue
+
+            # ── Require the transcribed text to actually CONTAIN the assistant
+            #    name — if the transcription is a single punctuation mark, a
+            #    random word, or a known false-positive phrase, discard it.
+            raw_stripped = raw.strip(" .,!?-")
+            if not raw_stripped or len(raw_stripped) < 2:
+                continue
+
+            # Reject single-word transcriptions that are not the assistant name
+            # (these are usually background fragments like "the", "a", "mm")
+            words = raw_stripped.split()
+            assistant_in_text = AssistantName.lower() in raw.lower()
+            if len(words) == 1 and not assistant_in_text:
                 continue
 
             detected, inline_q = _extract_wake(raw)

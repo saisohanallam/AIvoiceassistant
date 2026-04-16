@@ -34,8 +34,8 @@ def _get_current_voice() -> str:
 def _split_sentences(text: str) -> list:
     """
     Split text into speakable sentence chunks for the pipeline.
-    Short fragments (< 25 chars) are merged into the next sentence so we
-    don't fire dozens of tiny network requests.
+    Fragments under 40 chars are merged into the next sentence to minimise
+    the number of edge-tts network calls (fewer calls = faster total TTS).
     """
     # Split on sentence boundaries
     raw = re.split(r'(?<=[.!?])\s+', text.strip())
@@ -43,12 +43,12 @@ def _split_sentences(text: str) -> list:
     buffer = ""
     for part in raw:
         buffer = (buffer + " " + part).strip() if buffer else part
-        if len(buffer) >= 25:
+        if len(buffer) >= 40:   # was 25 — fewer, larger chunks = fewer API calls
             sentences.append(buffer)
             buffer = ""
     if buffer:
         if sentences:
-            sentences[-1] += " " + buffer  # merge short tail into last sentence
+            sentences[-1] += " " + buffer
         else:
             sentences.append(buffer)
     return sentences if sentences else [text]
@@ -114,7 +114,7 @@ def TTS(Text: str, func=lambda r=None: True) -> bool:
     try:
         while True:
             try:
-                filepath = audio_q.get(timeout=12)   # wait up to 12 s per sentence
+                filepath = audio_q.get(timeout=8)   # wait up to 8s per sentence
             except queue.Empty:
                 print("[TTS] Generator timed out — aborting playback.")
                 break
@@ -161,29 +161,16 @@ def TextToSpeech(Text: str, func=lambda r=None: True):
     Data = str(Text).split(".")
 
     responses = [
-        "The rest of the result has been printed to the chat screen, kindly check it out sir.",
-        "The rest of the text is now on the chat screen, sir, please check it.",
-        "You can see the rest of the text on the chat screen, sir.",
-        "The remaining part of the text is now on the chat screen, sir.",
-        "Sir, you'll find more text on the chat screen for you to see.",
-        "The rest of the answer is now on the chat screen, sir.",
-        "Sir, please look at the chat screen, the rest of the answer is there.",
-        "You'll find the complete answer on the chat screen, sir.",
-        "The next part of the text is on the chat screen, sir.",
-        "Sir, please check the chat screen for more information.",
-        "There's more text on the chat screen for you, sir.",
-        "Sir, take a look at the chat screen for additional text.",
-        "You'll find more to read on the chat screen, sir.",
-        "Sir, check the chat screen for the rest of the text.",
-        "The chat screen has the rest of the text, sir.",
-        "There's more to see on the chat screen, sir, please look.",
-        "Sir, the chat screen holds the continuation of the text.",
-        "You'll find the complete answer on the chat screen, kindly check it out sir.",
-        "Please review the chat screen for the rest of the text, sir.",
-        "Sir, look at the chat screen for the complete answer.",
+        "The rest is on your screen, sir.",
+        "More details are on screen, sir.",
+        "Check the screen for the full answer, sir.",
+        "Full response is on screen, sir.",
+        "The rest is displayed on screen.",
+        "See the screen for more, sir.",
+        "Details are shown on screen, sir.",
     ]
 
-    if len(Data) > 4 and len(Text) >= 250:
+    if len(Data) > 3 and len(Text) >= 200:
         TTS(" ".join(Text.split(".")[0:2]) + ". " + random.choice(responses), func)
     else:
         TTS(Text, func)

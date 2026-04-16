@@ -32,6 +32,7 @@ import threading
 import json
 import os
 import random
+import re as _re
 
 # ─────────────────────────────────────────────────────────────────────────────
 # CONFIG
@@ -61,10 +62,10 @@ _last_assistant_answer: str = ""
 # Generic ack — spoken ONLY when wake word is said alone with no query yet
 _ACK_RESPONSES = [
     "Yes sir?",
-    "I'm listening.",
-    "Go ahead sir.",
-    "Yes, I'm here.",
-    "Tell me.",
+    "Listening.",
+    "Go ahead.",
+    "Yes?",
+    "Here.",
 ]
 
 # Stop-word replies
@@ -425,6 +426,42 @@ def ProcessQuery(Query: str) -> bool:
 
         print(f"[ProcessQuery] DMM {(time()-t0)*1000:.0f}ms → {Decision}")
 
+        # ── Intercept "send this/that/chat/report to <contact>" misclassifications ──
+        # DMM sometimes classifies "send the chat to daddy" as ["paste notepad"].
+        # If the query looks like a forward-to-person intent AND we have a previous
+        # answer to forward, reroute it to a WhatsApp message right here.
+        _SEND_FWD_RE   = _re.compile(r'\b(?:send|forward|share)\b.{0,70}\bto\s+([a-z]+)', _re.I)
+        _PROXY_REF_KWS = {
+            'this', 'that', 'it', 'chat', 'conversation', 'report', 'result',
+            'answer', 'above', 'previous', 'same', 'message', 'info',
+            'information', 'the chat', 'the report', 'the result', 'the answer',
+        }
+        def _intercept_send_forward(dec, q, last_ans):
+            """
+            If the user said "send [this/that/chat/report] to <contact>" but
+            DMM did NOT produce a whatsapp message command, rewrite Decision
+            to send _last_assistant_answer via WhatsApp instead.
+            """
+            if any(d.startswith('whatsapp message') for d in dec):
+                return dec                     # DMM already got it right
+            q_l = q.lower()
+            m   = _SEND_FWD_RE.search(q_l)
+            if not m:
+                return dec                     # not a send-to pattern
+            if not any(kw in q_l for kw in _PROXY_REF_KWS):
+                return dec                     # no reference keyword → not a forward
+            if not last_ans or not last_ans.strip():
+                return dec                     # nothing to forward
+            contact = m.group(1).strip()
+            # Remove 'paste notepad'; add whatsapp message with the last answer
+            new_dec = [d for d in dec if not d.startswith('paste notepad')]
+            new_dec.append(f'whatsapp message {contact}: {last_ans.strip()}')
+            print(f"[ProcessQuery] Intercepted forward → whatsapp message {contact}")
+            return new_dec
+
+        Decision = _intercept_send_forward(Decision, Query, _last_assistant_answer)
+        print(f"[ProcessQuery] Decision after intercept → {Decision}")
+
         # ── Parse decision flags ──────────────────────────────────────────────
         G = any("general"  in d for d in Decision)
         R = any("realtime" in d for d in Decision)
@@ -520,6 +557,20 @@ def ProcessQuery(Query: str) -> bool:
                          "news", "update", "price", "stock", "live")
                 ft = "realtime" if any(k in msg_low for k in rt_kw) else "knowledge"
                 whatsapp_forward_cmds.append((idx, contact, message, via, ft))
+                continue
+
+            # CASE C — body is a proxy reference to the last assistant answer
+            # e.g. "send this to daddy" / "send the report" / "forward that"
+            _PROXY_MSG_REFS = (
+                "this", "that", "it", "the result", "the answer", "the report",
+                "the chat", "the weather", "the news", "the above", "above",
+                "previous", "same", "the information", "the info",
+            )
+            if any(msg_low == r or msg_low.startswith(r + " ") or msg_low == r + "."
+                   for r in _PROXY_MSG_REFS):
+                if _last_assistant_answer and _last_assistant_answer.strip():
+                    whatsapp_forward_cmds.append((idx, contact, message, via, "proxy"))
+                    continue
 
         for query_item in Decision:
             if "generate image" in query_item:
@@ -574,21 +625,37 @@ def ProcessQuery(Query: str) -> bool:
                         raw_answer = RealtimeSearchEngine(QueryModifier(
                             Merged_query or instruction))
 
+                    elif fetch_type == "proxy":
+                        # User said "send this/that/the report to X" — use last answer
+                        raw_answer = _last_assistant_answer.strip()
+
                     else:  # "general" or "knowledge"
                         raw_answer = ChatBot(QueryModifier(
                             Merged_query or instruction))
 
+                    if not raw_answer:
+                        print(f"[ProcessQuery] Empty raw_answer for {fetch_type} forward — skipping.")
+                        continue
+
                     _last_assistant_answer = raw_answer
-                    ShowTextToScreen(f"{Assistantname}: {raw_answer}")
-                    _speak(raw_answer)
+
+                    # Only show/speak the fetched answer if it's NOT a proxy forward
+                    # (proxy just re-uses what was already shown/spoken before)
+                    if fetch_type != "proxy":
+                        ShowTextToScreen(f"{Assistantname}: {raw_answer}")
+                        _speak(raw_answer)
+
+                    # ── Compose a clean, human-readable WhatsApp message ────────
+                    # Use ComposeWhatsAppMessage so the text is nicely formatted.
+                    # This replaces the old [FORWARD]...[ANSWER]...[END] marker
+                    # which Automation.py could not parse and never actually sent.
+                    from Backend.WhatsApp import ComposeWhatsAppMessage as _ComposeWA
+                    composed_msg = _ComposeWA(contact, instruction, injected_answer=raw_answer)
 
                     via_suffix = f" [via={via}]" if via else ""
-                    Decision[idx] = (
-                        f"whatsapp message {contact}: "
-                        f"[FORWARD]{instruction}[ANSWER]{raw_answer}[END]{via_suffix}"
-                    )
-                    print(f"[ProcessQuery] Injected {fetch_type} answer into "
-                          f"whatsapp forward for {contact}")
+                    Decision[idx] = f"whatsapp message {contact}: {composed_msg}{via_suffix}"
+                    print(f"[ProcessQuery] Composed + injected {fetch_type} answer for "
+                          f"whatsapp forward → {contact}: {composed_msg[:60]}...")
 
                     # If this was a weather/news forward, suppress the standalone
                     # weather/news fetch below (answer already shown + spoken)

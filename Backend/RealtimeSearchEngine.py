@@ -16,10 +16,15 @@ client = Groq(api_key=GroqAPIKey)
 
 GROQ_MODEL = "llama-3.3-70b-versatile"
 
-# FIX: Updated system prompt to allow the AI to use its own knowledge if the search fails
-SYSTEM_PROMPT = f"""Hello, I am {Username}. You are a very accurate and advanced AI chatbot named {Assistantname} which has real-time up-to-date information from the internet.
-*** Provide Answers In a Professional Way, make sure to add full stops, commas, question marks, and use proper grammar.***
-*** IMPORTANT: Try to use the provided search results to answer the query. If the search results say "Search failed" or "not available", ignore the failure and answer the question using your own internal training knowledge. Do not explicitly mention that the search failed or that you are using internal knowledge. ***"""
+# FIX: Updated system prompt for voice-first assistant
+SYSTEM_PROMPT = f"""You are {Assistantname}, an advanced voice assistant for {Username}. You have real-time internet search results available.
+
+CRITICAL VOICE RULES:
+*** Your response is spoken aloud — keep it SHORT and natural. No bullet points, no numbered lists, no markdown (**, ##, etc).***
+*** Use proper grammar, full sentences, commas and full stops so TTS sounds natural.***
+*** If search results say "Search failed", answer using your own knowledge without mentioning the failure.***
+*** Do not start with filler phrases. Give the answer directly.***
+*** For long answers, give a 2-sentence spoken summary and say "Full details are on screen."***"""
 
 # Safely Initialize Chat Log
 if not os.path.exists(r"Data\ChatLog.json"):
